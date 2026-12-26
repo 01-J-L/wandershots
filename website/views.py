@@ -5,12 +5,13 @@ import logging
 import os
 from urllib.parse import urlparse 
 import tempfile
+import zipfile
 # CHANGE: Added subprocess for running commands, shutil to check for them, and re for parsing.
 import subprocess
 import shutil
 import re 
 from flask import (Blueprint, render_template, request, flash, redirect, url_for, Response, session,
-                   jsonify, current_app, send_from_directory, abort, make_response)
+                   jsonify, current_app, send_from_directory, send_file, abort, make_response)
 from flask_login import login_required, current_user
 from .models import (User, ContactMessage, Booking, BlockedDate, PortfolioItem, ServicePackage, SiteSetting,
                      SocialLink, QuickLink, InventoryItem, SmsGateway, GoogleCalendarConnection, BookingCalendarSync)
@@ -4045,8 +4046,7 @@ def _get_mysql_credentials():
     """Parses MySQL credentials from the SQLAlchemy URI using urllib.parse."""
     uri = current_app.config['SQLALCHEMY_DATABASE_URI']
     
-    # DEBUG: Print the URI to console for verification
-    print(f"DEBUG: Attempting to parse URI: {uri}") 
+    # Never log the full URI: it contains the database password.
 
     try:
         parsed_uri = urlparse(uri)
@@ -4099,141 +4099,242 @@ def admin_backup_restore():
     counts = get_sidebar_counts()
     return render_template("admin_backup.html", user=current_user, page='dashboard', **counts)
 
+BACKUP_FILES_SUBDIR = 'images'  # folder inside static/ that holds uploaded media
+
+
+def _backup_files_dir():
+    """Absolute path of the uploaded-media folder (website/static/images)."""
+    return os.path.join(current_app.root_path, 'static', BACKUP_FILES_SUBDIR)
+
+
+def _find_mysql_tool(name):
+    """Finds mysqldump / mysql: MySQL 8.0 default install, then PATH, then XAMPP."""
+    candidates = [
+        rf"C:\Program Files\MySQL\MySQL Server 8.0\bin\{name}.exe",
+    ]
+    if os.path.exists(candidates[0]):
+        return candidates[0]
+    if shutil.which(name):
+        return name
+    xampp = rf"C:\xampp\mysql\bin\{name}.exe"
+    if os.path.exists(xampp):
+        return xampp
+    return None
+
+
+def _dump_database(target_path):
+    """Dumps the MySQL database into target_path. Returns an error string, or None on success."""
+    user, password, host, port, dbname = _get_mysql_credentials()
+    if not all([user, password, host, dbname]):
+        return 'Could not parse database credentials from configuration.'
+
+    mysqldump_cmd_path = _find_mysql_tool('mysqldump')
+    if not mysqldump_cmd_path:
+        return "`mysqldump` command not found. Ensure MySQL client tools are installed and in your system PATH."
+
+    env = os.environ.copy()
+    env['MYSQL_PWD'] = password
+    dump_cmd = f'"{mysqldump_cmd_path}" -h {host} -P {port} -u {user} --no-tablespaces --single-transaction --routines --triggers {dbname} > "{target_path}"'
+    print(f"DEBUG: Executing backup command: {dump_cmd}")
+    try:
+        subprocess.run(dump_cmd, shell=True, env=env, check=True, capture_output=True,
+                       text=True, encoding='utf-8', errors='ignore')
+    except subprocess.CalledProcessError as e:
+        print(f"DEBUG: CalledProcessError during backup: {e.stderr}")
+        return f'Command execution error: {e.stderr}'
+    return None
+
+
+def _restore_database(sql_bytes):
+    """Loads sql_bytes into the MySQL database. Returns an error string, or None on success."""
+    user, password, host, port, dbname = _get_mysql_credentials()
+    if not all([user, password, host, dbname]):
+        return 'Could not parse database credentials from configuration.'
+
+    mysql_cmd_path = _find_mysql_tool('mysql')
+    if not mysql_cmd_path:
+        return "`mysql` command not found. Ensure MySQL client tools are installed and in your system PATH."
+
+    if not sql_bytes.strip():
+        return 'The database backup is empty.'
+
+    env = os.environ.copy()
+    env['MYSQL_PWD'] = password
+    command = [mysql_cmd_path, '-h', host, '-P', str(port), '-u', user, dbname]
+    print(f"DEBUG: Executing restore command: {' '.join(command)}")
+
+    # Close all active Flask-SQLAlchemy connections so mysql.exe is allowed to DROP tables.
+    db.session.remove()
+    db.engine.dispose()
+
+    process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, env=env)
+    _, stderr = process.communicate(input=sql_bytes)
+    if process.returncode != 0:
+        error_output = stderr.decode('utf-8', errors='ignore')
+        print(f"DEBUG: Restore error: {error_output}")
+        return f'MySQL Error: {error_output}'
+    return None
+
+
+def _restore_files_from_zip(zf):
+    """Extracts files/images/* from the backup zip into static/images.
+    Existing files with the same name are overwritten; other files are kept.
+    Returns the number of files written."""
+    dest_root = os.path.realpath(_backup_files_dir())
+    prefix = f'files/{BACKUP_FILES_SUBDIR}/'
+    written = 0
+    for info in zf.infolist():
+        name = info.filename.replace('\\', '/')
+        if info.is_dir() or not name.startswith(prefix):
+            continue
+        rel = name[len(prefix):]
+        target = os.path.realpath(os.path.join(dest_root, rel))
+        # Zip-slip guard: never write outside static/images.
+        if os.path.commonpath([dest_root, target]) != dest_root:
+            print(f"DEBUG: Skipping unsafe path in backup: {name}")
+            continue
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        with zf.open(info) as src, open(target, 'wb') as dst:
+            shutil.copyfileobj(src, dst)
+        written += 1
+    return written
+
+
 @views.route('/admin/system/backup')
 @login_required
 def admin_backup_db():
     """
-    Generates and downloads a MySQL database backup (.sql file).
-    Includes the --no-tablespaces flag to avoid permission errors on most hosts.
+    Generates and downloads a backup.
+      ?mode=sql  (default) -> .sql database dump only
+      ?mode=full           -> .zip with database.sql + all uploaded files (static/images)
     """
-    user, password, host, port, dbname = _get_mysql_credentials()
-    if not all([user, password, host, dbname]):
-        flash('Could not parse database credentials from configuration.', 'error')
-        return redirect(url_for('views.admin_backup_restore'))
-
-    mysqldump_exe_default = r"C:\Program Files\MySQL\MySQL Server 8.0\bin\mysqldump.exe"
-    xampp_mysqldump_exe = r"C:\xampp\mysql\bin\mysqldump.exe"
-
-    mysqldump_cmd_path = None
-    if os.path.exists(mysqldump_exe_default):
-        mysqldump_cmd_path = mysqldump_exe_default
-    elif shutil.which('mysqldump'):
-        mysqldump_cmd_path = 'mysqldump'
-    elif os.path.exists(xampp_mysqldump_exe):
-        mysqldump_cmd_path = xampp_mysqldump_exe
-    else:
-        flash("Error: `mysqldump` command not found. Ensure MySQL client tools are installed and in your system PATH.", 'error')
-        return redirect(url_for('views.admin_backup_restore'))
+    mode = request.args.get('mode', 'sql')
+    timestamp = datetime.now().strftime('%Y-%m-%d_%H%M%S')
 
     with tempfile.NamedTemporaryFile(suffix='.sql', delete=False) as temp_file:
-        temp_file_path = temp_file.name
+        sql_path = temp_file.name
+    zip_path = None
 
     try:
-        env = os.environ.copy()
-        env['MYSQL_PWD'] = password
-        
-        # FIX: Added -P for port
-        dump_cmd = f'"{mysqldump_cmd_path}" -h {host} -P {port} -u {user} --no-tablespaces --single-transaction --routines --triggers {dbname} > "{temp_file_path}"'
-        
-        print(f"DEBUG: Executing backup command: {dump_cmd}")
-
-        process = subprocess.run(dump_cmd, shell=True, env=env, check=True, capture_output=True, text=True, encoding='utf-8', errors='ignore')
-
-        if process.returncode != 0:
-            flash(f'Backup failed: {process.stderr}', 'error')
-            print(f"DEBUG: mysqldump error: {process.stderr}")
+        error = _dump_database(sql_path)
+        if error:
+            flash(f'Backup failed: {error}', 'error')
             return redirect(url_for('views.admin_backup_restore'))
 
-        with open(temp_file_path, 'rb') as f:
-            backup_data = f.read()
-            
-        timestamp = datetime.now().strftime('%Y-%m-%d_%H%M%S')
-        filename = f'wandershots_backup_{timestamp}.sql'
+        if mode != 'full':
+            with open(sql_path, 'rb') as f:
+                backup_data = f.read()
+            return Response(
+                backup_data,
+                mimetype="application/sql",
+                headers={"Content-Disposition": f"attachment;filename=wandershots_backup_{timestamp}.sql"}
+            )
 
-        flash('Database backup generated successfully!', 'success')
-        return Response(
-            backup_data,
-            mimetype="application/sql",
-            headers={"Content-Disposition": f"attachment;filename={filename}"}
-        )
-    except subprocess.CalledProcessError as e:
-        flash(f'Backup failed. Command execution error: {e.stderr}', 'error')
-        print(f"DEBUG: CalledProcessError during backup: {e.stderr}")
-        return redirect(url_for('views.admin_backup_restore'))
+        # Full backup: database + files, packed into a zip on disk.
+        with tempfile.NamedTemporaryFile(suffix='.zip', delete=False) as temp_zip:
+            zip_path = temp_zip.name
+        files_dir = _backup_files_dir()
+        file_count = 0
+        with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as zf:
+            zf.write(sql_path, 'database.sql')
+            if os.path.isdir(files_dir):
+                for root, _, files in os.walk(files_dir):
+                    for fname in files:
+                        full = os.path.join(root, fname)
+                        rel = os.path.relpath(full, files_dir).replace(os.sep, '/')
+                        # Images are already compressed; store them as-is to save time.
+                        zf.write(full, f'files/{BACKUP_FILES_SUBDIR}/{rel}', compress_type=zipfile.ZIP_STORED)
+                        file_count += 1
+            zf.writestr('manifest.json', json.dumps({
+                'type': 'wandershots_full_backup',
+                'created': timestamp,
+                'files': file_count,
+            }, indent=2))
+
+        response = send_file(zip_path, mimetype='application/zip', as_attachment=True,
+                             download_name=f'wandershots_full_backup_{timestamp}.zip')
+        cleanup_path = zip_path
+        zip_path = None  # deleted after the download finishes instead of below
+        response.call_on_close(lambda: os.path.exists(cleanup_path) and os.remove(cleanup_path))
+        return response
     except Exception as e:
         flash(f'An unexpected error occurred during backup: {str(e)}', 'error')
         print(f"DEBUG: General exception during backup: {e}")
         return redirect(url_for('views.admin_backup_restore'))
     finally:
-        if os.path.exists(temp_file_path):
-            os.remove(temp_file_path)
+        if os.path.exists(sql_path):
+            os.remove(sql_path)
+        if zip_path and os.path.exists(zip_path):
+            os.remove(zip_path)
+
 
 @views.route('/admin/system/restore', methods=['POST'])
 @login_required
 def admin_restore_db():
     """
-    Handles the restoration of the MySQL database from an uploaded .sql backup file.
-    Refactored to use Popen.communicate() to prevent hanging on empty/large files.
+    Restores from an uploaded backup.
+      .sql -> database only
+      .zip -> full backup; restore_scope chooses 'all', 'db' or 'files'
     """
-    user, password, host, port, dbname = _get_mysql_credentials()
-    if not all([user, password, host, dbname]):
-        flash('Could not parse database credentials from configuration.', 'error')
-        return redirect(url_for('views.admin_backup_restore'))
-
-    mysql_exe_default = r"C:\Program Files\MySQL\MySQL Server 8.0\bin\mysql.exe"
-    xampp_mysql_exe = r"C:\xampp\mysql\bin\mysql.exe"
-
-    mysql_cmd_path = None
-    if os.path.exists(mysql_exe_default):
-        mysql_cmd_path = mysql_exe_default
-    elif shutil.which('mysql'):
-        mysql_cmd_path = 'mysql'
-    elif os.path.exists(xampp_mysql_exe):
-        mysql_cmd_path = xampp_mysql_exe
-    else:
-        flash("Error: `mysql` command not found. Ensure MySQL client tools are installed and in your system PATH.", 'error')
-        return redirect(url_for('views.admin_backup_restore'))
-
     file = request.files.get('backup_file')
-    if not file or not file.filename.endswith('.sql'):
-        flash('Invalid file. Please upload a .sql backup file.', 'error')
+    filename = (file.filename or '').lower() if file else ''
+    if not file or not (filename.endswith('.sql') or filename.endswith('.zip')):
+        flash('Invalid file. Please upload a .sql or .zip backup file.', 'error')
         return redirect(url_for('views.admin_backup_restore'))
-
-    # SAFEGUARD: Check for empty file
-    file_content = file.read()
-    if not file_content.strip():
-        flash('Restore failed: The provided backup file is empty.', 'error')
-        return redirect(url_for('views.admin_backup_restore'))
-
-    env = os.environ.copy()
-    env['MYSQL_PWD'] = password
-
-    command = [mysql_cmd_path, '-h', host, '-P', str(port), '-u', user, dbname]
-    
-    print(f"DEBUG: Executing restore command: {' '.join(command)}")
 
     try:
-        # 🚨 CRITICAL DEADLOCK FIX 🚨
-        # Close all active Flask-SQLAlchemy connections so mysql.exe is allowed to DROP tables.
-        db.session.remove()
-        db.engine.dispose()
-
-        # FIX: Using Popen and communicate to robustly handle stdin and prevent hanging.
-        process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
-        stdout, stderr = process.communicate(input=file_content)
-
-        if process.returncode != 0:
-            error_output = stderr.decode('utf-8', errors='ignore')
-            flash(f'Restore failed. MySQL Error: {error_output}', 'error')
-            print(f"DEBUG: Restore error: {error_output}")
-        else:
+        if filename.endswith('.sql'):
+            error = _restore_database(file.read())
+            if error:
+                flash(f'Restore failed. {error}', 'error')
+                return redirect(url_for('views.admin_backup_restore'))
             flash('Database restored successfully! Please log out and back in to refresh your session.', 'success')
             return redirect(url_for('auth.logout'))
-    
+
+        scope = request.form.get('restore_scope', 'all')
+        with tempfile.NamedTemporaryFile(suffix='.zip', delete=False) as temp_zip:
+            zip_path = temp_zip.name
+        try:
+            file.save(zip_path)
+            if not zipfile.is_zipfile(zip_path):
+                flash('Restore failed: the uploaded file is not a valid zip archive.', 'error')
+                return redirect(url_for('views.admin_backup_restore'))
+
+            with zipfile.ZipFile(zip_path) as zf:
+                names = set(zf.namelist())
+                if 'database.sql' not in names and scope in ('all', 'db'):
+                    flash('Restore failed: this zip does not contain database.sql (not a full backup).', 'error')
+                    return redirect(url_for('views.admin_backup_restore'))
+
+                restored_db = False
+                if scope in ('all', 'db'):
+                    error = _restore_database(zf.read('database.sql'))
+                    if error:
+                        flash(f'Restore failed. {error}', 'error')
+                        return redirect(url_for('views.admin_backup_restore'))
+                    restored_db = True
+
+                file_count = 0
+                if scope in ('all', 'files'):
+                    file_count = _restore_files_from_zip(zf)
+        finally:
+            if os.path.exists(zip_path):
+                os.remove(zip_path)
+
+        parts = []
+        if restored_db:
+            parts.append('database')
+        if scope in ('all', 'files'):
+            parts.append(f'{file_count} file(s)')
+        flash(f'Restored {" and ".join(parts)} successfully!' +
+              (' Please log out and back in to refresh your session.' if restored_db else ''), 'success')
+        if restored_db:
+            return redirect(url_for('auth.logout'))
     except Exception as e:
         flash(f'An unexpected error occurred during restore: {str(e)}', 'error')
         print(f"DEBUG: General exception during restore: {e}")
-            
+
     return redirect(url_for('views.admin_backup_restore'))
 
 @views.route('/admin/system/save_fb_settings', methods=['POST'])
