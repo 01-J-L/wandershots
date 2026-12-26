@@ -31,7 +31,7 @@ from sqlalchemy import case, distinct, func
 def extract_price(package_str):
     """Extract price from package_selected string."""
     if not package_str: return 0.0
-    currency_match = re.search(r'(?:â‚±|Php|PHP|P)\s*([\d,]+(?:\.\d+)?)', package_str, re.IGNORECASE)
+    currency_match = re.search(r'(?:₱|Php|PHP|P)\s*([\d,]+(?:\.\d+)?)', package_str, re.IGNORECASE)
     if currency_match:
         try: return float(currency_match.group(1).replace(',', ''))
         except: pass
@@ -92,7 +92,7 @@ def allowed_gallery_file(filename):
 def get_drive_service():
     """Authenticates using the OAuth User Token (token.json) to avoid Service Account quota limits."""
     if not os.path.exists(TOKEN_FILE):
-        print(f"âŒ ERROR: Token file not found at {TOKEN_FILE}.")
+        print(f"❌ ERROR: Token file not found at {TOKEN_FILE}.")
         raise ValueError(f"Token file not found at {TOKEN_FILE}. Please run auth_drive.py first.")
 
     try:
@@ -110,7 +110,7 @@ def get_drive_service():
         print(f"DEBUG: get_drive_service - Drive service built successfully via token.json") 
         return service
     except Exception as e:
-        print(f"âŒ Failed to load or build User OAuth credentials: {e}")
+        print(f"❌ Failed to load or build User OAuth credentials: {e}")
         # Re-raise to prevent None being passed down quietly
         raise RuntimeError(f"Google Drive service initialization failed: {e}")
 
@@ -136,7 +136,7 @@ def create_drive_folder(service, folder_name):
         permission = {'type': 'anyone', 'role': 'reader'}
         service.permissions().create(fileId=folder_id, body=permission, supportsAllDrives=True).execute()
     except Exception as e:
-        print(f"âš ï¸ Warning: Could not set 'anyone' permission for folder {folder_name}: {e}")
+        print(f"⚠️ Warning: Could not set 'anyone' permission for folder {folder_name}: {e}")
         print("This might be due to Google Workspace/Shared Drive sharing restrictions. The folder might still be created but not publicly viewable.")
     
     return folder_id, folder.get('webViewLink')
@@ -163,11 +163,11 @@ def upload_to_drive_with_retry(service, file_path, folder_id, filename):
                 fields='id,name,webViewLink', # Request more fields to ensure a full response
                 supportsAllDrives=True
             ).execute() 
-            print(f"âœ… Successfully uploaded {filename}! File ID: {file.get('id')}, View Link: {file.get('webViewLink')}") # Debug 7
+            print(f"✅ Successfully uploaded {filename}! File ID: {file.get('id')}, View Link: {file.get('webViewLink')}") # Debug 7
             return file.get('id')
         except Exception as e:
-            print(f"âš ï¸ Upload failed for {filename}. Retrying... ({attempt+1}/3)")
-            print(f"ðŸ›‘ EXACT ERROR: {str(e)}")
+            print(f"⚠️ Upload failed for {filename}. Retrying... ({attempt+1}/3)")
+            print(f"🛑 EXACT ERROR: {str(e)}")
             time.sleep(2 ** attempt)
             
     return None
@@ -197,7 +197,7 @@ def send_gallery_email(app, booking, folder_link):
             </div>
             
             <div style="background-color: #fff7ed; border: 1px solid #ffedd5; padding: 15px; border-radius: 8px; color: #9a3412; font-size: 14px;">
-                <strong>âš ï¸ Important Expiration Notice:</strong><br>
+                <strong>⚠️ Important Expiration Notice:</strong><br>
                 To maintain studio storage space, your online gallery link will <b>expire and be deleted on {expiry_date}</b>. 
                 Please ensure you download all your photos to your personal device before this date.
             </div>
@@ -237,7 +237,7 @@ def process_gallery_upload(app, booking_id, saved_files):
         try:
             service = get_drive_service()
         except RuntimeError as e: # Catch the specific exception type raised in get_drive_service
-            print(f"âŒ process_gallery_upload - Service initialization failed: {e}")
+            print(f"❌ process_gallery_upload - Service initialization failed: {e}")
             # Use current_app.logger for actual app logs, flash is for user-facing messages
             # flash("Gallery upload failed: Internal Google Drive service error. Please contact support.", 'error')
             # The flash message won't be seen as this is a background thread. Log instead.
@@ -259,7 +259,7 @@ def process_gallery_upload(app, booking_id, saved_files):
             folder_id, folder_link = create_drive_folder(service, folder_name)
 
             if not folder_id:
-                print(f"âŒ process_gallery_upload - Failed to create Google Drive folder. Aborting file uploads.") # Debug 9
+                print(f"❌ process_gallery_upload - Failed to create Google Drive folder. Aborting file uploads.") # Debug 9
                 current_app.logger.error(f"Gallery upload failed for booking {booking_id}: Could not create Google Drive folder.")
                 # Ensure local cleanup even if folder creation failed
                 for filepath, _ in saved_files:
@@ -278,7 +278,7 @@ def process_gallery_upload(app, booking_id, saved_files):
 
                 file_id = upload_to_drive_with_retry(service, filepath, folder_id, original_name)
                 if not file_id:
-                    print(f"âŒ process_gallery_upload - File '{original_name}' could not be uploaded after retries.")
+                    print(f"❌ process_gallery_upload - File '{original_name}' could not be uploaded after retries.")
                     all_files_uploaded_successfully = False
                 
                 # STRICT CLEANUP: Always delete the temporary file after upload attempt
@@ -287,7 +287,7 @@ def process_gallery_upload(app, booking_id, saved_files):
                     print(f"DEBUG: Deleted local temporary file: {filepath}")
 
             if not all_files_uploaded_successfully:
-                print(f"âš ï¸ process_gallery_upload - Some files failed to upload for booking {booking_id}. Folder link will still be provided.")
+                print(f"⚠️ process_gallery_upload - Some files failed to upload for booking {booking_id}. Folder link will still be provided.")
                 current_app.logger.warning(f"Gallery upload partial success for booking {booking_id}: Some files failed.")
 
             # Update Database and Notify User (only if folder was created)
@@ -300,11 +300,11 @@ def process_gallery_upload(app, booking_id, saved_files):
                 send_gallery_email(app, booking, folder_link)
                 print(f"DEBUG: Gallery email triggered for {booking.customer_email}")
             else:
-                print(f"âŒ process_gallery_upload - No folder link available to update database or send email for booking {booking_id}.")
+                print(f"❌ process_gallery_upload - No folder link available to update database or send email for booking {booking_id}.")
                 current_app.logger.error(f"Gallery upload failed completely for booking {booking_id}: No folder link generated.")
 
         except Exception as e:
-            print(f"âŒ Critical Gallery Upload Error in background thread for booking {booking_id}: {e}")
+            print(f"❌ Critical Gallery Upload Error in background thread for booking {booking_id}: {e}")
             current_app.logger.critical(f"Gallery upload experienced critical error for booking {booking_id}: {e}", exc_info=True)
             # Ensure local cleanup even if Drive fails completely
             for filepath, _ in saved_files:
@@ -340,14 +340,14 @@ def auto_delete_expired_galleries(app):
                     event_datetime = datetime.strptime(b.date, '%Y-%m-%d')
                     updated_at_naive = event_datetime
                 except Exception as parse_error:
-                    print(f"âš ï¸ Could not parse event date fallback for booking {b.id}: {parse_error}")
+                    print(f"⚠️ Could not parse event date fallback for booking {b.id}: {parse_error}")
             
             # If we found a valid timestamp (or fallback event date), evaluate expiration
             if updated_at_naive and updated_at_naive <= expiration_cutoff:
                 expired_bookings.append(b)
 
         if not expired_bookings:
-            print("ðŸ“… No expired galleries found for cleanup.")
+            print("📅 No expired galleries found for cleanup.")
             return
 
         try:
@@ -356,9 +356,9 @@ def auto_delete_expired_galleries(app):
                 try:
                     # Delete the folder from Google Drive
                     service.files().delete(fileId=b.gallery_folder_id, supportsAllDrives=True).execute()
-                    print(f"ðŸ—‘ï¸ Deleted expired folder for {b.customer_name}")
+                    print(f"🗑️ Deleted expired folder for {b.customer_name}")
                 except Exception as e_delete:
-                    print(f"âš ï¸ Permanent delete failed: {e_delete}. Trying to move to Trash...")
+                    print(f"⚠️ Permanent delete failed: {e_delete}. Trying to move to Trash...")
                     try:
                         # Fallback: Move to Trash (highly compatible with personal My Drive folders)
                         service.files().update(
@@ -366,9 +366,9 @@ def auto_delete_expired_galleries(app):
                             body={'trashed': True},
                             supportsAllDrives=True
                         ).execute()
-                        print(f"â™»ï¸ Moved expired folder for {b.customer_name} to Trash.")
+                        print(f"♻️ Moved expired folder for {b.customer_name} to Trash.")
                     except Exception as e_trash:
-                        print(f"âŒ Both permanent delete and Trash failed for GDrive folder {b.gallery_folder_id}: {e_trash}")
+                        print(f"❌ Both permanent delete and Trash failed for GDrive folder {b.gallery_folder_id}: {e_trash}")
 
                 # Always clear database references so the UI updates
                 b.gallery_link = None
@@ -376,9 +376,9 @@ def auto_delete_expired_galleries(app):
                 b.gallery_updated_at = None
             
             db.session.commit()
-            print("âœ… Expired gallery database records cleared.")
+            print("✅ Expired gallery database records cleared.")
         except Exception as e:
-            print(f"âŒ Critical Error in auto-delete task: {e}")
+            print(f"❌ Critical Error in auto-delete task: {e}")
 
 
 # SMS CONFIGURATION
@@ -417,7 +417,7 @@ def send_sms(phone, message):
     
     if not smsgate_username or not smsgate_password:
         error_msg = "SMSGate username or password is not configured in settings."
-        print(f"âŒ SMS Failed: {error_msg}")
+        print(f"❌ SMS Failed: {error_msg}")
         return False, error_msg
 
     # Clean and format phone to international standard (e.g., +639123456789)
@@ -444,15 +444,15 @@ def send_sms(phone, message):
             timeout=10
         )
         if response.status_code in [200, 201, 202]:
-            print(f"ðŸ“± SMS sent to {clean_phone} successfully via SMSGate App!")
+            print(f"📱 SMS sent to {clean_phone} successfully via SMSGate App!")
             return True, "Successfully dispatched to Android gateway."
         else:
             error_msg = f"Status Code {response.status_code} - {response.text}"
-            print(f"âŒ SMS Failed via SMSGate: {error_msg}")
+            print(f"❌ SMS Failed via SMSGate: {error_msg}")
             return False, f"Gateway rejected request: {response.status_code}"
             
     except Exception as e:
-        print(f"ðŸ“± SMSGate Gateway Exception: {e}")
+        print(f"📱 SMSGate Gateway Exception: {e}")
         return False, f"Connection timeout or API unreachable: {str(e)}"
 
 def allowed_file(filename):
@@ -892,6 +892,19 @@ def async_send_email(*args):
     thread = threading.Thread(target=send_new_booking_email, args=(app, *args))
     thread.start()
 
+def _get_fb_page_credentials():
+    """Returns (page_id, access_token) pairs for all configured Facebook pages."""
+    creds = []
+    for i in range(1, 4):
+        id_key = 'fb_page_id' if i == 1 else f'fb_page_id_{i}'
+        tok_key = 'fb_access_token' if i == 1 else f'fb_access_token_{i}'
+        page_id = get_setting(id_key)
+        token = get_setting(tok_key)
+        if token:
+            creds.append((page_id or '', token))
+    return creds
+
+
 def post_portfolio_to_facebook(app, portfolio_id, selected_pages):
     """Creates Facebook Posts to selected pages, smartly separating videos and photos."""
     with app.app_context():
@@ -899,7 +912,6 @@ def post_portfolio_to_facebook(app, portfolio_id, selected_pages):
         if not item or not selected_pages:
             return
 
-        # Collect all media slots (this is done once)
         files_to_upload = []
         for attr in [item.image_filename, item.image_filename_2, item.image_filename_3, item.image_filename_4]:
             if attr:
@@ -907,13 +919,12 @@ def post_portfolio_to_facebook(app, portfolio_id, selected_pages):
         if item.extra_media:
             try:
                 files_to_upload.extend(json.loads(item.extra_media))
-            except:
+            except Exception:
                 pass
         files_to_upload = list(dict.fromkeys(files_to_upload))
         if not files_to_upload:
             return
 
-        # Separate photos and videos
         photos, videos = [], []
         for filename in files_to_upload:
             if filename.lower().endswith(('.mp4', '.mov', '.webm')):
@@ -921,12 +932,10 @@ def post_portfolio_to_facebook(app, portfolio_id, selected_pages):
             else:
                 photos.append(filename)
 
-        caption = f"âœ¨ {item.title}ðŸ“‚ Category: {item.category}{item.description}"
+        caption = f"✨ {item.title}\n📂 Category: {item.category}\n\n{item.description or ''}".strip()
         master_post_ids = []
 
-        # Loop through each selected page and post
         for page_index in selected_pages:
-            # Construct setting keys based on index
             id_key = 'fb_page_id' if page_index == '1' else f'fb_page_id_{page_index}'
             token_key = 'fb_access_token' if page_index == '1' else f'fb_access_token_{page_index}'
             name_key = 'fb_page_name' if page_index == '1' else f'fb_page_name_{page_index}'
@@ -942,128 +951,150 @@ def post_portfolio_to_facebook(app, portfolio_id, selected_pages):
             print(f"--- Posting to Facebook Page: {page_name} ---")
 
             try:
-                # 1. Process videos first for this page
+                # 1. Process videos
                 for video in videos:
                     path = os.path.join(app.root_path, 'static/images', video)
-                    if not os.path.exists(path): continue
+                    if not os.path.exists(path):
+                        continue
                     with open(path, 'rb') as f:
                         url = f"https://graph-video.facebook.com/v19.0/{page_id}/videos"
                         payload = {'description': caption, 'access_token': token, 'published': 'true'}
-                        r = requests.post(url, data=payload, files={'source': f})
+                        r = requests.post(url, data=payload, files={'source': f}, timeout=120)
                         res = r.json()
                         if 'id' in res:
                             master_post_ids.append(str(res['id']))
-                            print(f"âœ… FB Video Uploaded to '{page_name}'! ID: {res['id']}")
+                            print(f"✅ FB Video Uploaded to '{page_name}'! ID: {res['id']}")
                         else:
-                            print(f"âŒ FB Video Error on '{page_name}': {res}")
+                            print(f"❌ FB Video Error on '{page_name}': {res}")
 
-                # 2. Process photos second for this page
-                if len(photos) == 1:
-                    path = os.path.join(app.root_path, 'static/images', photos[0])
-                    if os.path.exists(path):
-                        with open(path, 'rb') as f:
-                            url = f"https://graph.facebook.com/v19.0/{page_id}/photos"
-                            payload = {'caption': caption, 'access_token': token, 'published': 'true'}
-                            r = requests.post(url, data=payload, files={'source': f})
-                            res = r.json()
-                            fb_post_id = res.get('post_id', res.get('id'))
-                            if fb_post_id:
-                                master_post_ids.append(str(fb_post_id))
-                                print(f"âœ… FB Single Photo Uploaded to '{page_name}'! ID: {fb_post_id}")
-                elif len(photos) > 1:
+                # 2. Process photos (1 or multiple) via /feed + attached_media so caption updates always work
+                if photos:
                     media_ids = []
                     for photo in photos:
                         path = os.path.join(app.root_path, 'static/images', photo)
-                        if not os.path.exists(path): continue
+                        if not os.path.exists(path):
+                            continue
                         with open(path, 'rb') as f:
                             url = f"https://graph.facebook.com/v19.0/{page_id}/photos"
-                            r = requests.post(url, data={'published': 'false', 'access_token': token}, files={'source': f})
+                            r = requests.post(url, data={'published': 'false', 'access_token': token}, files={'source': f}, timeout=30)
                             res = r.json()
-                            if 'id' in res: media_ids.append(res['id'])
-                    
+                            if 'id' in res:
+                                media_ids.append(res['id'])
+                            else:
+                                print(f"❌ FB Photo Upload Error on '{page_name}': {res}")
+
                     if media_ids:
                         feed_url = f"https://graph.facebook.com/v19.0/{page_id}/feed"
                         attached_media = json.dumps([{'media_fbid': m_id} for m_id in media_ids])
-                        r = requests.post(feed_url, data={'message': caption, 'attached_media': attached_media, 'access_token': token, 'published': 'true'})
+                        r = requests.post(
+                            feed_url,
+                            data={'message': caption, 'attached_media': attached_media, 'access_token': token, 'published': 'true'},
+                            timeout=30
+                        )
                         res = r.json()
                         if 'id' in res:
                             master_post_ids.append(str(res['id']))
-                            print(f"âœ… FB Photo Album Uploaded to '{page_name}'! ID: {res['id']}")
+                            print(f"✅ FB Photo Post Uploaded to '{page_name}'! ID: {res['id']}")
+                        else:
+                            print(f"❌ FB Feed Post Error on '{page_name}': {res}")
 
             except Exception as e:
-                print(f"âŒ FB Exception in Thread for page '{page_name}': {str(e)}")
+                print(f"❌ FB Exception in Thread for page '{page_name}': {str(e)}")
 
-        # 3. Link all created post IDs from all pages to the portfolio item
         if master_post_ids:
             item.fb_post_id = ",".join(master_post_ids)
             db.session.commit()
 
-def delete_facebook_post(app, fb_post_ids):
-    """Deletes ALL linked posts from Facebook (Photos and Videos) trying all active page tokens"""
-    with app.app_context():
-        if not fb_post_ids: 
-            return
-        
-        # Collect all active credentials
-        tokens = []
-        for i in range(1, 4):
-            tok = get_setting('fb_access_token' if i == 1 else f'fb_access_token_{i}')
-            if tok: 
-                tokens.append(tok)
-                
-        if not tokens:
-            print("âŒ FB Delete: No access tokens found in settings.")
-            return
-        
-        # Loop through each post ID and attempt deletion with each available token
-        for post_id in fb_post_ids.split(','):
-            pid = post_id.strip()
-            success = False
-            for token in tokens:
-                try:
-                    url = f"https://graph.facebook.com/v19.0/{pid}"
-                    response = requests.delete(url, params={'access_token': token})
-                    if response.status_code == 200:
-                        print(f"âœ… Deleted FB post: {pid}")
-                        success = True
-                        break # Stop trying other tokens once deletion succeeds
-                except Exception as e:
-                    print(f"âš ï¸ FB Delete attempt exception for {pid}: {e}")
-            if not success:
-                print(f"âŒ Failed to delete FB post {pid} with any available token.")
 
-def update_facebook_post_text(app, fb_post_ids, caption):
-    """Updates the text on ALL linked Facebook posts trying all active page tokens"""
+def delete_facebook_post(app, fb_post_ids):
+    """Deletes ALL linked posts from Facebook (Photos and Videos)."""
     with app.app_context():
-        if not fb_post_ids: 
+        if not fb_post_ids:
             return
-        
-        tokens = []
-        for i in range(1, 4):
-            tok = get_setting('fb_access_token' if i == 1 else f'fb_access_token_{i}')
-            if tok: 
-                tokens.append(tok)
-                
-        if not tokens:
-            print("âŒ FB Update: No access tokens found in settings.")
+
+        page_creds = _get_fb_page_credentials()
+        if not page_creds:
+            print("❌ FB Delete: No access tokens found in settings.")
             return
-        
+
         for post_id in fb_post_ids.split(','):
             pid = post_id.strip()
+            if not pid:
+                continue
+
+            ordered_tokens = sorted(
+                page_creds,
+                key=lambda c: 0 if (c[0] and pid.startswith(f"{c[0]}_")) else 1,
+            )
+
             success = False
-            for token in tokens:
+            for _, token in ordered_tokens:
                 try:
                     url = f"https://graph.facebook.com/v19.0/{pid}"
-                    payload = {'message': caption, 'description': caption, 'access_token': token}
-                    response = requests.post(url, data=payload)
+                    response = requests.delete(url, params={'access_token': token}, timeout=15)
                     if response.status_code == 200:
-                        print(f"âœ… Updated text on FB post: {pid}")
+                        print(f"✅ Deleted FB post: {pid}")
                         success = True
                         break
+                    else:
+                        print(f"⚠️ FB Delete attempt for {pid} returned {response.status_code}: {response.text}")
                 except Exception as e:
-                    print(f"âš ï¸ FB Update attempt exception for {pid}: {e}")
+                    print(f"⚠️ FB Delete attempt exception for {pid}: {e}")
             if not success:
-                print(f"âŒ Failed to update FB post {pid} with any available token.")
+                print(f"❌ Failed to delete FB post {pid} with any available token.")
+
+
+def update_facebook_post_text(app, fb_post_ids, caption):
+    """Updates the text on ALL linked Facebook posts (feed/photo posts and videos)."""
+    with app.app_context():
+        if not fb_post_ids:
+            return
+
+        page_creds = _get_fb_page_credentials()
+        if not page_creds:
+            print("❌ FB Update: No access tokens found in settings.")
+            return
+
+        for post_id in fb_post_ids.split(','):
+            pid = post_id.strip()
+            if not pid:
+                continue
+
+            ordered_tokens = sorted(
+                page_creds,
+                key=lambda c: 0 if (c[0] and pid.startswith(f"{c[0]}_")) else 1,
+            )
+
+            success = False
+            for _, token in ordered_tokens:
+                try:
+                    url = f"https://graph.facebook.com/v19.0/{pid}"
+                    # Try 'message' first (Page/album posts), then 'description' (Video nodes).
+                    # Never send both together or Facebook Graph API rejects the request.
+                    for payload in (
+                        {'message': caption, 'access_token': token},
+                        {'description': caption, 'access_token': token},
+                    ):
+                        response = requests.post(url, data=payload, timeout=15)
+                        if response.status_code == 200:
+                            print(f"✅ Updated text on FB post: {pid}")
+                            success = True
+                            break
+                        else:
+                            print(f"⚠️ FB Update ({list(payload.keys())[0]}) for {pid} returned {response.status_code}: {response.text}")
+                    if success:
+                        break
+                except Exception as e:
+                    print(f"⚠️ FB Update attempt exception for {pid}: {e}")
+            if not success:
+                print(f"❌ Failed to update FB post {pid} with any available token.")
+
+
+def replace_facebook_post(app, portfolio_id, old_fb_post_ids, selected_pages):
+    """Deletes old post(s) before creating updated ones sequentially (prevents race conditions)."""
+    if old_fb_post_ids:
+        delete_facebook_post(app, old_fb_post_ids)
+    post_portfolio_to_facebook(app, portfolio_id, selected_pages)
 
 
 # --- 4. UPLOAD ROUTE ---
@@ -1368,7 +1399,7 @@ def admin_sales():
     
     def extract_price(package_str):
         if not package_str: return 0.0
-        currency_match = re.search(r'(?:â‚±|Php|PHP|P)\s*([\d,]+(?:\.\d+)?)', package_str, re.IGNORECASE)
+        currency_match = re.search(r'(?:₱|Php|PHP|P)\s*([\d,]+(?:\.\d+)?)', package_str, re.IGNORECASE)
         if currency_match:
             try: return float(currency_match.group(1).replace(',', ''))
             except: pass
@@ -1485,7 +1516,7 @@ def export_sales():
     
     def extract_price(package_str):
         if not package_str: return 0.0
-        currency_match = re.search(r'(?:â‚±|Php|PHP|P)\s*([\d,]+(?:\.\d+)?)', package_str, re.IGNORECASE)
+        currency_match = re.search(r'(?:₱|Php|PHP|P)\s*([\d,]+(?:\.\d+)?)', package_str, re.IGNORECASE)
         if currency_match:
             try: return float(currency_match.group(1).replace(',', ''))
             except: pass
@@ -1863,7 +1894,7 @@ def inject_global_settings():
         footer_contact_phone=get_setting('footer_contact_phone', '+1 (555) 123-4567'),
         footer_contact_email=get_setting('footer_contact_email', 'hello@wandershots.com'),
         footer_contact_address=get_setting('footer_contact_address', 'Creative District, NY'),
-        footer_copyright=get_setting('footer_copyright', 'Â© 2024 Wandershots Studios. All rights reserved. | Privacy Policy | Terms of Service'),
+        footer_copyright=get_setting('footer_copyright', '© 2024 Wandershots Studios. All rights reserved. | Privacy Policy | Terms of Service'),
 
         # NEW: Dynamic social and quick links for the footer
         social_links=social_links,
@@ -2140,7 +2171,7 @@ def get_revenue_analytics():
         if not package_str:
             return 0.0
         import re
-        currency_match = re.search(r'(?:â‚±|Php|PHP|P)\s*([\d,]+(?:\.\d+)?)', package_str, re.IGNORECASE)
+        currency_match = re.search(r'(?:₱|Php|PHP|P)\s*([\d,]+(?:\.\d+)?)', package_str, re.IGNORECASE)
         if currency_match:
             try:
                 return float(currency_match.group(1).replace(',', ''))
@@ -3309,7 +3340,14 @@ def admin_add_portfolio():
         if name and page_id:
             fb_pages.append({'index': str(i), 'name': name})
             
-    return render_template("admin_add_edit_portfolio.html", user=current_user, item=None, fb_pages=fb_pages, **get_sidebar_counts())
+    return render_template(
+        "admin_add_edit_portfolio.html",
+        user=current_user,
+        item=None,
+        fb_pages=fb_pages,
+        posted_page_indices=[],
+        **get_sidebar_counts()
+    )
 
 @views.route('/admin/portfolio/edit/<int:item_id>', methods=['GET', 'POST'])
 @login_required
@@ -3317,35 +3355,36 @@ def admin_edit_portfolio(item_id):
     item = PortfolioItem.query.get_or_404(item_id)
 
     if request.method == 'POST':
-        # 1. Track old values to see if text changed
-        old_title = item.title
-        old_description = item.description
-        old_category = item.category
+        old_title = item.title or ''
+        old_description = item.description or ''
+        old_category = item.category or ''
 
         item.title = request.form.get('title')
         item.description = request.form.get('description')
         item.category = request.form.get('category')
         item.link = request.form.get('link')
-        
-        text_changed = (old_title != item.title or old_description != item.description or old_category != item.category)
+
+        text_changed = (
+            old_title != (item.title or '')
+            or old_description != (item.description or '')
+            or old_category != (item.category or '')
+        )
         media_changed = False
 
-        # --- Helper to save files ---
         def update_slot(form_key, current_filename):
             file = request.files.get(form_key)
             if file and file.filename != '' and allowed_file(file.filename):
                 return save_portfolio_image(file), True
             return current_filename, False
 
-        # Update standard slots 1, 2, 3
         item.image_filename, c1 = update_slot('image_file', item.image_filename)
         item.image_filename_2, c2 = update_slot('image_file_2', item.image_filename_2)
         item.image_filename_3, c3 = update_slot('image_file_3', item.image_filename_3)
-        if c1 or c2 or c3: media_changed = True
+        if c1 or c2 or c3:
+            media_changed = True
 
-        # --- SLOT 4: MULTI-MEDIA LOGIC (ADD & DELETE) ---
         current_extra = json.loads(item.extra_media) if item.extra_media else []
-        
+
         delete_list = request.form.getlist('delete_extra_media')
         if delete_list:
             media_changed = True
@@ -3356,9 +3395,9 @@ def admin_edit_portfolio(item_id):
             media_changed = True
             for file in new_extras:
                 fname = save_portfolio_image(file)
-                if fname: current_extra.append(fname)
+                if fname:
+                    current_extra.append(fname)
 
-        # SYNC BACK TO DATABASE
         if media_changed:
             if not current_extra:
                 item.extra_media = None
@@ -3374,38 +3413,36 @@ def admin_edit_portfolio(item_id):
         # --- FACEBOOK SYNC ---
         selected_pages = request.form.getlist('post_to_fb')
         app = current_app._get_current_object()
-        
-        if selected_pages:
-            # Case A: Media changed, OR this item was never successfully posted to Facebook before
-            if media_changed or not item.fb_post_id:
-                old_fb_id = item.fb_post_id
-                item.fb_post_id = None # Reset so the thread can write new post IDs
-                db.session.commit()
-                
-                # Delete the old out-of-sync post on Facebook if it exists
-                if old_fb_id:
-                    threading.Thread(target=delete_facebook_post, args=(app, old_fb_id)).start()
-                
-                # Create a fresh post with the updated media
-                threading.Thread(target=post_portfolio_to_facebook, args=(app, item.id, selected_pages)).start()
-                flash('Portfolio updated and shared on selected Facebook Page(s)!', 'success')
-                
-            # Case B: Only the text changed, and we have an existing Facebook post to update
-            elif text_changed and item.fb_post_id:
-                new_caption = f"âœ¨ {item.title}ðŸ“‚ Category: {item.category}{item.description}"
-                threading.Thread(target=update_facebook_post_text, args=(app, item.fb_post_id, new_caption)).start()
-                flash('Portfolio text and Facebook post caption updated successfully!', 'success')
-                
-            else:
-                flash('Portfolio updated successfully!', 'success')
+
+        if selected_pages and (media_changed or not item.fb_post_id):
+            old_fb_id = item.fb_post_id
+            item.fb_post_id = None
+            db.session.commit()
+
+            threading.Thread(
+                target=replace_facebook_post,
+                args=(app, item.id, old_fb_id, selected_pages)
+            ).start()
+            flash('Portfolio updated and shared on selected Facebook Page(s)!', 'success')
+
+        elif text_changed and item.fb_post_id:
+            new_caption = f"✨ {item.title}\n📂 Category: {item.category}\n\n{item.description or ''}".strip()
+            threading.Thread(
+                target=update_facebook_post_text,
+                args=(app, item.fb_post_id, new_caption)
+            ).start()
+            flash('Portfolio text and Facebook post caption updated successfully!', 'success')
+
         else:
-            # No Facebook pages were checked; keep the local portfolio updates only
             flash('Portfolio updated successfully!', 'success')
-        
+
         return redirect(url_for('views.admin_portfolio'))
-    
-    # Pass available FB pages to the template
+
+    # Pass available FB pages & pre-detect already synced pages
     fb_pages = []
+    posted_page_indices = []
+    existing_post_ids = [p.strip() for p in (item.fb_post_id or '').split(',') if p.strip()]
+
     for i in range(1, 4):
         name_key = 'fb_page_name' if i == 1 else f'fb_page_name_{i}'
         id_key = 'fb_page_id' if i == 1 else f'fb_page_id_{i}'
@@ -3413,9 +3450,19 @@ def admin_edit_portfolio(item_id):
         page_id = get_setting(id_key)
         if name and page_id:
             fb_pages.append({'index': str(i), 'name': name})
-            
+            if any(pid.startswith(f"{page_id}_") for pid in existing_post_ids):
+                posted_page_indices.append(str(i))
+
     extra_media_list = json.loads(item.extra_media) if item.extra_media else []
-    return render_template("admin_add_edit_portfolio.html", user=current_user, item=item, extra_media_list=extra_media_list, fb_pages=fb_pages, **get_sidebar_counts())
+    return render_template(
+        "admin_add_edit_portfolio.html",
+        user=current_user,
+        item=item,
+        extra_media_list=extra_media_list,
+        fb_pages=fb_pages,
+        posted_page_indices=posted_page_indices,
+        **get_sidebar_counts()
+    )
 
 @views.route('/admin/portfolio/delete/<int:item_id>', methods=['POST'])
 @login_required
@@ -3875,9 +3922,9 @@ def toggle_maintenance():
     db.session.commit()
     
     if new_status == 'true':
-        flash('âš ï¸ Website is now UNDER MAINTENANCE. Public access is disabled.', 'error')
+        flash('⚠️ Website is now UNDER MAINTENANCE. Public access is disabled.', 'error')
     else:
-        flash('âœ… Website is now LIVE to the public.', 'success')
+        flash('✅ Website is now LIVE to the public.', 'success')
         
     return redirect(url_for('views.super_admin_dashboard'))
 
@@ -4166,7 +4213,7 @@ def admin_restore_db():
     print(f"DEBUG: Executing restore command: {' '.join(command)}")
 
     try:
-        # ðŸš¨ CRITICAL DEADLOCK FIX ðŸš¨
+        # 🚨 CRITICAL DEADLOCK FIX 🚨
         # Close all active Flask-SQLAlchemy connections so mysql.exe is allowed to DROP tables.
         db.session.remove()
         db.engine.dispose()

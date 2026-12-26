@@ -179,6 +179,10 @@ def create_app():
     app.register_blueprint(views, url_prefix='/')
     app.register_blueprint(auth, url_prefix='/')
 
+    # JSON API for the Flutter admin app (bearer-token auth, see website/api.py)
+    from .api import api
+    app.register_blueprint(api, url_prefix='/api/admin')
+
     # Import models to ensure they are registered with SQLAlchemy
     from .models import (User, ContactMessage, Booking, BlockedDate, PortfolioItem, ServicePackage,
                          SiteSetting, SocialLink, QuickLink, InventoryItem, GoogleCalendarConnection,
