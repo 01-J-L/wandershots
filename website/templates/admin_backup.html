@@ -25,14 +25,32 @@
                     <i class="ri-download-cloud-2-line text-3xl"></i>
                 </div>
                 <h2 class="text-xl font-bold text-gray-900 mb-2">Download Backup</h2>
-                <p class="text-gray-500 text-sm mb-4">Create a complete <code>.sql</code> copy of your database, including all bookings, messages, and settings. Store this file safely.</p>
-                <p class="text-xs text-yellow-700 bg-yellow-50 p-3 rounded-lg border border-yellow-200 mb-6">
-                    <strong class="font-bold">Prerequisite:</strong> The <code>mysqldump</code> command must be installed on the server. The system attempts to find it at <code>C:\Program Files\MySQL\MySQL Server 8.0\bin\mysqldump.exe</code>, in your system's PATH, or at <code>C:\xampp\mysql\bin\mysqldump.exe</code>.
-                </p>
-                
-                <a href="{{ url_for('views.admin_backup_db') }}" class="w-full mt-auto bg-green-600 text-white text-center font-bold py-3.5 rounded-xl hover:bg-green-700 transition-colors shadow-md">
-                    <i class="ri-database-2-line mr-2"></i> Generate & Download Backup
-                </a>
+                <p class="text-gray-500 text-sm mb-4">Choose what to include in the backup. Store the file safely.</p>
+
+                <form action="{{ url_for('views.admin_backup_db') }}" method="GET" class="flex flex-col flex-1">
+                    <div class="space-y-3 mb-4">
+                        <label class="flex items-start gap-3 p-4 border border-gray-200 rounded-xl cursor-pointer hover:bg-gray-50 has-[:checked]:border-green-500 has-[:checked]:bg-green-50">
+                            <input type="radio" name="mode" value="sql" checked class="mt-1 accent-green-600">
+                            <span>
+                                <span class="block font-bold text-gray-900">Database only <code class="text-xs">.sql</code></span>
+                                <span class="block text-xs text-gray-500">Bookings, messages, packages and settings. Small and quick.</span>
+                            </span>
+                        </label>
+                        <label class="flex items-start gap-3 p-4 border border-gray-200 rounded-xl cursor-pointer hover:bg-gray-50 has-[:checked]:border-green-500 has-[:checked]:bg-green-50">
+                            <input type="radio" name="mode" value="full" class="mt-1 accent-green-600">
+                            <span>
+                                <span class="block font-bold text-gray-900">Database + all files <code class="text-xs">.zip</code></span>
+                                <span class="block text-xs text-gray-500">The database plus every uploaded image (portfolio, packages, site images). Larger, may take a while.</span>
+                            </span>
+                        </label>
+                    </div>
+                    <p class="text-xs text-yellow-700 bg-yellow-50 p-3 rounded-lg border border-yellow-200 mb-6">
+                        <strong class="font-bold">Prerequisite:</strong> The <code>mysqldump</code> command must be installed on the server. The system attempts to find it at <code>C:\Program Files\MySQL\MySQL Server 8.0\bin\mysqldump.exe</code>, in your system's PATH, or at <code>C:\xampp\mysql\bin\mysqldump.exe</code>.
+                    </p>
+                    <button type="submit" class="w-full mt-auto bg-green-600 text-white text-center font-bold py-3.5 rounded-xl hover:bg-green-700 transition-colors shadow-md">
+                        <i class="ri-database-2-line mr-2"></i> Generate &amp; Download Backup
+                    </button>
+                </form>
             </div>
 
             <!-- RESTORE FROM BACKUP CARD -->
@@ -40,16 +58,25 @@
                 <div class="w-14 h-14 bg-red-50 text-red-600 rounded-full flex items-center justify-center mb-6">
                     <i class="ri-history-line text-3xl"></i>
                 </div>
-                <h2 class="text-xl font-bold text-red-900 mb-2">Restore Database</h2>
-                <p class="text-red-700 text-sm mb-4">Upload a previously backed-up <code>.sql</code> file. <span class="font-bold">This is a destructive action that will permanently overwrite all current data.</span></p>
+                <h2 class="text-xl font-bold text-red-900 mb-2">Restore Backup</h2>
+                <p class="text-red-700 text-sm mb-4">Upload a <code>.sql</code> (database only) or <code>.zip</code> (database + files) backup. <span class="font-bold">This is a destructive action that will permanently overwrite all current data.</span></p>
                  <p class="text-xs text-yellow-700 bg-yellow-50 p-3 rounded-lg border border-yellow-200 mb-6">
                     <strong class="font-bold">Prerequisite:</strong> The <code>mysql</code> command must be installed on the server. The system attempts to find it at <code>C:\Program Files\MySQL\MySQL Server 8.0\bin\mysql.exe</code>, in your system's PATH, or at <code>C:\xampp\mysql\bin\mysql.exe</code>.
                 </p>
                 
-                <form action="{{ url_for('views.admin_restore_db') }}" method="POST" enctype="multipart/form-data" onsubmit="return confirm('WARNING: This will delete all current data and replace it with the backup. This action cannot be undone. Are you absolutely sure?');">
+                <form action="{{ url_for('views.admin_restore_db') }}" method="POST" enctype="multipart/form-data" onsubmit="return confirm(document.getElementById('restore_scope_box').classList.contains('hidden') || document.getElementById('restore_scope').value !== 'files' ? 'WARNING: This will delete all current data and replace it with the backup. This action cannot be undone. Are you absolutely sure?' : 'Restore files from this backup? Images with the same name will be overwritten.');">
                     <div class="mb-4">
-                        <input type="file" name="backup_file" accept=".sql" required
+                        <input type="file" name="backup_file" id="backup_file" accept=".sql,.zip" required
                                class="block w-full text-sm text-gray-500 file:mr-4 file:py-2.5 file:px-4 file:rounded-xl file:border-0 file:text-sm file:font-bold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100 border border-gray-200 rounded-xl p-1 bg-gray-50">
+                    </div>
+                    <div id="restore_scope_box" class="mb-4 hidden">
+                        <label for="restore_scope" class="block text-sm font-bold text-gray-700 mb-1">What to restore from this zip</label>
+                        <select name="restore_scope" id="restore_scope" class="w-full border border-gray-200 rounded-xl p-2.5 bg-gray-50 text-sm">
+                            <option value="all">Database + files</option>
+                            <option value="db">Database only</option>
+                            <option value="files">Files only (keeps current database)</option>
+                        </select>
+                        <p class="text-xs text-gray-500 mt-1">Restored files overwrite images with the same name; other current images are kept.</p>
                     </div>
                     <button type="submit" class="w-full bg-red-600 text-white font-bold py-3.5 rounded-xl hover:bg-red-700 transition-colors shadow-md">
                         <i class="ri-upload-cloud-2-line mr-2"></i> Upload & Restore Now
@@ -60,4 +87,10 @@
         </div>
     </main>
 </div>
+<script>
+    document.getElementById('backup_file').addEventListener('change', function () {
+        const isZip = this.files.length && this.files[0].name.toLowerCase().endsWith('.zip');
+        document.getElementById('restore_scope_box').classList.toggle('hidden', !isZip);
+    });
+</script>
 {% endblock %}
