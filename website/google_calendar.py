@@ -46,6 +46,8 @@ from .models import Booking, BookingCalendarSync, GoogleCalendarConnection
 
 logger = logging.getLogger(__name__)
 
+os.environ.setdefault('OAUTHLIB_RELAX_TOKEN_SCOPE', '1')
+
 CALENDAR_SCOPE = 'https://www.googleapis.com/auth/calendar.events'
 CALENDAR_SCOPES = [CALENDAR_SCOPE, 'openid', 'email']
 BOOKING_TIMEZONE_NAME = 'Asia/Manila'
@@ -155,7 +157,7 @@ def build_authorization_url():
     flow = _build_flow(state=state)
     authorization_url, _ = flow.authorization_url(
         access_type='offline',
-        include_granted_scopes='true',
+        include_granted_scopes='false',
         prompt='consent',
         state=state,
     )
@@ -200,6 +202,7 @@ def complete_authorization(code, state):
     if not valid:
         raise CalendarIntegrationError('The Google sign-in request expired or was invalid. Please try again.')
     flow = _build_flow(state=state, code_verifier=verifier)
+    flow.oauth2session.scope = None
     flow.fetch_token(code=code)
     credentials = flow.credentials
     if not credentials or not credentials.refresh_token:

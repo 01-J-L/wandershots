@@ -114,14 +114,22 @@
 
                 <!-- NEW: FACEBOOK POSTING OPTIONS -->
                 <div class="bg-blue-50 p-4 md:p-6 rounded-xl border border-blue-100">
-                    <h3 class="font-bold text-blue-900 mb-4 text-lg flex items-center">
+                    <h3 class="font-bold text-blue-900 mb-2 text-lg flex items-center">
                         <i class="ri-facebook-box-fill text-blue-600 mr-2"></i> Facebook Posting Options
                     </h3>
+                    {% if item and item.fb_post_id %}
+                    <p class="text-xs text-blue-700 mb-4">
+                        <i class="ri-checkbox-circle-line mr-1"></i>
+                        This item is currently synced to Facebook. Text changes will update the linked Facebook post automatically.
+                    </p>
+                    {% endif %}
                     <div class="space-y-3">
                         {% if fb_pages %}
                             {% for page in fb_pages %}
                             <label class="flex items-center p-3 bg-white rounded-lg border border-gray-200 hover:bg-gray-50 cursor-pointer">
-                                <input type="checkbox" name="post_to_fb" value="{{ page.index }}" class="h-5 w-5 text-indigo-600 rounded border-gray-300 focus:ring-indigo-500">
+                                <input type="checkbox" name="post_to_fb" value="{{ page.index }}"
+                                    {% if posted_page_indices and page.index in posted_page_indices %}checked{% endif %}
+                                    class="h-5 w-5 text-indigo-600 rounded border-gray-300 focus:ring-indigo-500">
                                 <span class="ml-3 text-sm font-bold text-gray-800">{{ page.name }}</span>
                             </label>
                             {% endfor %}
